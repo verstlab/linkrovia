@@ -1,0 +1,319 @@
+<script lang="ts">
+  import { enhance } from '$app/forms';
+  import { invalidateAll } from '$app/navigation';
+  import { brand } from '$lib/brand';
+  import AiUsageSummary from '$lib/components/ai/AiUsageSummary.svelte';
+  import ReportNavigation from '$lib/components/analytics/ReportNavigation.svelte';
+  import { uiMessages } from '$lib/i18n/locale';
+  import type { PageProps } from './$types';
+
+  let { data, form }: PageProps = $props();
+  let m = $derived(uiMessages(data.locale).aiInsights);
+  let generating = $state(false);
+  let number = $derived(new Intl.NumberFormat(data.locale));
+  let signal = $derived(data.insights.anomalies[0]);
+  let matchesWeeklyReport = $derived(
+    data.weeklyReport?.locale === data.locale &&
+      data.weeklyReport.startDate === data.insights.periods.current.startDate &&
+      data.weeklyReport.headline === data.assistance?.report?.headline &&
+      data.weeklyReport.summary === data.assistance?.report?.summary,
+  );
+  let canGenerate = $derived(
+    data.assistance?.statusAvailable &&
+      data.assistance.dayCalls < 10 &&
+      data.assistance.monthCalls < 100 &&
+      data.assistance.enabled &&
+      data.assistance.providerAvailable &&
+      data.assistance.priceVerified &&
+      !data.assistance.blocked &&
+      !data.assistance.busy &&
+      data.insights.status === 'ready' &&
+      data.assistance.monthlyBudgetMicrousd > 0 &&
+      data.assistance.monthCostMicrousd < data.assistance.monthlyBudgetMicrousd,
+  );
+</script>
+
+{#snippet reportCreated(createdAt: number)}
+  {@const date = new Date(createdAt)}
+  <p class="muted">
+    {m.reportCreated}:
+    <time datetime={date.toISOString()}>
+      {new Intl.DateTimeFormat(data.locale, {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      }).format(date)}
+    </time>
+  </p>
+{/snippet}
+
+<svelte:head><title>{m.title} · {brand.name}</title></svelte:head>
+<ReportNavigation locale={data.locale} current="insights" />
+
+<div class="workspace-page">
+  <section class="workspace-section" aria-labelledby="comparison-title">
+    <div class="section-heading">
+      <h2 id="comparison-title">{m.title}</h2>
+      <p>{m.intro}</p>
+    </div>
+    {#if data.insights.status === 'unavailable'}
+      <p role="status" class="notice">{m.unavailable}</p>
+    {:else}
+      <div class="periods">
+        <div>
+          <h3>{m.current}</h3>
+          <p class="dates">
+            <time datetime={data.insights.periods.current.startDate}>
+              {data.insights.periods.current.startDate}
+            </time>
+            –
+            <time datetime={data.insights.periods.current.endDate}>
+              {data.insights.periods.current.endDate}
+            </time>
+          </p>
+          <p class="metric">
+            {data.insights.current.visits === null
+              ? '—'
+              : number.format(data.insights.current.visits)}
+            <span>{m.clicks}</span>
+          </p>
+        </div>
+        <div>
+          <h3>{m.previous}</h3>
+          <p class="dates">
+            <time datetime={data.insights.periods.previous.startDate}>
+              {data.insights.periods.previous.startDate}
+            </time>
+            –
+            <time datetime={data.insights.periods.previous.endDate}>
+              {data.insights.periods.previous.endDate}
+            </time>
+          </p>
+          <p class="metric">
+            {data.insights.previous.visits === null
+              ? '—'
+              : number.format(data.insights.previous.visits)}
+            <span>{m.clicks}</span>
+          </p>
+        </div>
+      </div>
+      {#if data.insights.status === 'insufficient'}
+        <p class="notice">{m.insufficient}</p>
+      {:else}
+        <p class="change">
+          <strong>{m.change}:</strong>
+          {data.insights.changePercent === null
+            ? m.noChange
+            : `${data.insights.changePercent > 0 ? '+' : ''}${number.format(data.insights.changePercent)}%`}
+        </p>
+        <p>
+          {signal
+            ? signal.kind === 'traffic_drop'
+              ? m.signalDrop
+              : m.signalSpike
+            : m.noSignal}
+        </p>
+      {/if}
+    {/if}
+    {#if data.insights.warnings.length}
+      <div class="notes">
+        <strong>{m.warnings}</strong>
+        <ul>
+          {#each data.insights.warnings as warning (warning)}<li>
+              {m[
+                warning as
+                  | 'missing_days'
+                  | 'low_volume'
+                  | 'estimated'
+                  | 'analytics_unavailable'
+              ]}
+            </li>{/each}
+        </ul>
+      </div>
+    {/if}
+  </section>
+
+  <section class="workspace-section" aria-labelledby="report-title">
+    <div class="section-heading report-heading">
+      <div>
+        <h2 id="report-title">{m.aiTitle}</h2>
+        <p>{data.demoGuest ? m.demoIntro : m.aiIntro}</p>
+      </div>
+      {#if !data.demoGuest}<a class="admin-button" href="/admin/settings/ai">
+          {m.settings}
+        </a>{/if}
+    </div>
+    {#if data.demoGuest}
+      {#if data.demoReport}
+        <p class="dates">
+          {m.reportPeriod}
+          <time datetime={data.demoReport.startDate}>
+            {data.demoReport.startDate}
+          </time>
+          –
+          <time datetime={data.demoReport.endDate}>
+            {data.demoReport.endDate}
+          </time>
+          UTC
+        </p>
+        <article lang={data.demoReport.locale} class="report">
+          <h3>{data.demoReport.headline}</h3>
+          <p>{data.demoReport.summary}</p>
+        </article>
+        {@render reportCreated(data.demoReport.createdAt)}
+      {:else}
+        <p class="muted">{m.reportEmpty}</p>
+      {/if}
+    {:else if !data.assistance?.statusAvailable}
+      <p role="status" class="notice">{m.statusUnavailable}</p>
+    {:else}
+      <p><strong>{data.assistance.enabled ? m.enabled : m.disabled}</strong></p>
+      {#if !data.assistance.providerAvailable}
+        <p class="notice">{m.providerUnavailable}</p>
+      {/if}
+      {#if !data.assistance.enabled && data.user.role !== 'owner'}<p>
+          {m.askOwner}
+        </p>{/if}
+      {#if !data.assistance.priceVerified}
+        <p class="notice">{m.results.pricing_expired}</p>
+      {/if}
+      {#if data.assistance.blocked}<p class="notice">
+          {m.results.blocked}
+        </p>{/if}
+      {#if data.assistance.busy}<p class="notice">{m.results.busy}</p>{/if}
+      {#if data.assistance.monthlyBudgetMicrousd === 0}<p class="notice">
+          {m.budgetHelp}
+        </p>{/if}
+      {#if data.assistance.monthlyBudgetMicrousd > 0 && data.assistance.monthCostMicrousd >= data.assistance.monthlyBudgetMicrousd}
+        <p class="notice">{m.budgetReached}</p>
+      {/if}
+      {#if data.assistance.dayCalls >= 10 || data.assistance.monthCalls >= 100}
+        <p class="notice">{m.results.limit}</p>
+      {/if}
+      <AiUsageSummary locale={data.locale} usage={data.assistance} />
+      <p class="muted">{m.privacy}</p>
+      <form
+        method="POST"
+        action="?/generate"
+        use:enhance={() => {
+          generating = true;
+          return async ({ update, result }) => {
+            try {
+              await update();
+              if (result.type === 'failure') await invalidateAll();
+            } finally {
+              generating = false;
+            }
+          };
+        }}
+      >
+        <input type="hidden" name="csrfToken" value={data.csrfToken} />
+        <button
+          class="admin-button admin-button-primary"
+          disabled={!canGenerate || generating}
+        >
+          {generating ? m.generating : m.generate}
+        </button>
+      </form>
+      {#if form?.operation === 'generate'}<p role="status" class="notice">
+          {m.results[form.code]}
+        </p>{/if}
+      {#if data.assistance.report && !matchesWeeklyReport}
+        <article class="report">
+          <h3>{data.assistance.report.headline}</h3>
+          <p>{data.assistance.report.summary}</p>
+          {@render reportCreated(data.assistance.report.createdAt)}
+        </article>
+      {:else if !data.weeklyReport}<p class="muted">{m.reportEmpty}</p>{/if}
+    {/if}
+  </section>
+
+  {#if data.weeklyReport}
+    <section class="workspace-section" aria-labelledby="weekly-report-title">
+      <div class="section-heading">
+        <h2 id="weekly-report-title">{m.weeklyReport}</h2>
+        <p class="dates">
+          <time datetime={data.weeklyReport.startDate}>
+            {data.weeklyReport.startDate}
+          </time>
+          –
+          <time datetime={data.weeklyReport.endDate}>
+            {data.weeklyReport.endDate}
+          </time> UTC
+        </p>
+      </div>
+      <article lang={data.weeklyReport.locale} class="report">
+        <h3>{data.weeklyReport.headline}</h3>
+        <p>{data.weeklyReport.summary}</p>
+      </article>
+    </section>
+  {/if}
+</div>
+
+<style>
+  .section-heading {
+    margin-bottom: 0.75rem;
+  }
+  h3 {
+    font-size: 1rem;
+    font-weight: 650;
+    margin: 0;
+  }
+  p {
+    margin: 0.5rem 0;
+  }
+  .section-heading p,
+  .muted,
+  .dates {
+    color: var(--ui-text-muted);
+    font-size: 0.875rem;
+  }
+  .periods {
+    display: grid;
+    max-inline-size: 40rem;
+    gap: 1rem;
+    padding-block: 0.75rem;
+    border-block: 1px solid var(--ui-border);
+  }
+  .metric {
+    font-size: 1.6rem;
+    font-weight: 700;
+    margin-bottom: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .metric span {
+    font-size: 0.9rem;
+    font-weight: 500;
+  }
+  .change {
+    margin-top: 1rem;
+  }
+  .notice,
+  .notes {
+    border-inline-start: 2px solid var(--ui-primary);
+    padding: 0.6rem 0.875rem;
+    margin-block: 0.75rem;
+    background: var(--ui-accent-surface);
+  }
+  .report {
+    margin-block: 0.75rem;
+    padding-block-start: 0.75rem;
+    border-block-start: 1px solid var(--ui-border);
+    max-inline-size: 72ch;
+  }
+  .notes ul {
+    margin: 0.3rem 0 0;
+    padding-left: 1.25rem;
+  }
+  .report-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+  @media (min-width: 420px) {
+    .periods {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+</style>
